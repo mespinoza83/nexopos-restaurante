@@ -21,7 +21,10 @@ describe('AuthService', () => {
       update: jest.fn(),
     },
   } as never;
-  const jwt = { signAsync: jest.fn().mockResolvedValue('signed-token') } as unknown as JwtService;
+  const jwt = {
+    signAsync: jest.fn().mockResolvedValue('signed-token'),
+    verifyAsync: jest.fn(),
+  } as unknown as JwtService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -47,5 +50,24 @@ describe('AuthService', () => {
     const service = new AuthService(prisma as never, jwt);
 
     await expect(service.login({ email: user.email, password: 'wrong-password' })).rejects.toThrow('Credenciales inválidas.');
+  });
+
+  it('renews a session without reusing JWT timestamps', async () => {
+    (jwt.verifyAsync as jest.Mock).mockResolvedValue({
+      sub: user.id,
+      businessId: user.businessId,
+      branchId: 'branch-id',
+      iat: 1_700_000_000,
+      exp: 1_700_086_400,
+    });
+    const service = new AuthService(prisma as never, jwt);
+
+    const result = await service.refresh('refresh-token');
+
+    expect(result.refreshToken).toBe('signed-token');
+    expect(jwt.signAsync).toHaveBeenCalledWith(
+      { sub: user.id, businessId: user.businessId, branchId: 'branch-id' },
+      expect.any(Object),
+    );
   });
 });

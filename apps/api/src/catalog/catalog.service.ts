@@ -9,6 +9,8 @@ import { CreateInventoryCountDto } from './dto/create-inventory-count.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateProductRecipeDto } from './dto/update-product-recipe.dto';
+import { UpdateProductModifiersDto } from './dto/update-product-modifiers.dto';
 
 @Injectable()
 export class CatalogService {
@@ -25,7 +27,12 @@ export class CatalogService {
         businessId: user.businessId,
         ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { internalCode: { contains: search, mode: 'insensitive' } }, { barcode: { contains: search, mode: 'insensitive' } }] } : {}),
       },
-      include: { category: { select: { id: true, name: true } }, inventory: { where: { branchId: selectedBranchId }, select: { quantity: true, minimumQuantity: true } } },
+      include: {
+        category: { select: { id: true, name: true } },
+        inventory: { where: { branchId: selectedBranchId }, select: { quantity: true, minimumQuantity: true } },
+        recipeItems: { include: { ingredient: { select: { id: true, internalCode: true, name: true, inventoryUnit: true, purchasePrice: true } } }, orderBy: { ingredient: { name: 'asc' } } },
+        modifierGroups: { where: { active: true }, include: { options: { where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] } }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+      },
       orderBy: { name: 'asc' },
     });
   }
@@ -150,7 +157,7 @@ export class CatalogService {
     const salePrice = dto.manualSalePrice && dto.salePrice !== undefined ? dto.salePrice : this.calculatedPrice(dto.purchasePrice, dto.profitMargin);
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const product = await tx.product.create({ data: { businessId: user.businessId, categoryId: dto.categoryId, internalCode: dto.internalCode.trim(), barcode: this.optionalText(dto.barcode), name: dto.name.trim(), description: this.optionalText(dto.description), purchasePrice: dto.purchasePrice, profitMargin: dto.profitMargin, salePrice, taxRate: dto.taxExempt ? 0 : (dto.taxRate ?? 15), taxExempt: dto.taxExempt ?? false, availableForSale: dto.availableForSale ?? true, inventoryUnit: dto.inventoryUnit ?? 'UNIT', saleUnit: dto.saleUnit ?? dto.inventoryUnit ?? 'UNIT', saleUnitFactor: dto.saleUnitFactor ?? 1, allowFractionalSale: dto.allowFractionalSale ?? false, presentation: this.optionalText(dto.presentation), imageUrl: this.optionalText(dto.imageUrl) } });
+        const product = await tx.product.create({ data: { businessId: user.businessId, categoryId: dto.categoryId, internalCode: dto.internalCode.trim(), barcode: this.optionalText(dto.barcode), name: dto.name.trim(), description: this.optionalText(dto.description), purchasePrice: dto.purchasePrice, profitMargin: dto.profitMargin, salePrice, taxRate: dto.taxExempt ? 0 : (dto.taxRate ?? 15), taxExempt: dto.taxExempt ?? false, availableForSale: dto.availableForSale ?? true, requiresPreparation: dto.requiresPreparation ?? true, preparationStation: dto.preparationStation ?? 'KITCHEN', inventoryUnit: dto.inventoryUnit ?? 'UNIT', saleUnit: dto.saleUnit ?? dto.inventoryUnit ?? 'UNIT', saleUnitFactor: dto.saleUnitFactor ?? 1, allowFractionalSale: dto.allowFractionalSale ?? false, presentation: this.optionalText(dto.presentation), imageUrl: this.optionalText(dto.imageUrl) } });
         await tx.branchInventory.create({ data: { branchId, productId: product.id, quantity: dto.initialQuantity, minimumQuantity: dto.minimumQuantity } });
         if (dto.initialQuantity > 0) await tx.inventoryMovement.create({ data: { branchId, productId: product.id, type: 'OPENING', quantity: dto.initialQuantity, previousQuantity: 0, resultingQuantity: dto.initialQuantity, createdById: user.id, reason: 'Existencia inicial' } });
         await tx.auditLog.create({ data: { businessId: user.businessId, userId: user.id, action: 'PRODUCT_CREATED', entityType: 'Product', entityId: product.id, after: this.json(product) } });
@@ -181,6 +188,8 @@ export class CatalogService {
         ...(dto.saleUnitFactor !== undefined ? { saleUnitFactor: dto.saleUnitFactor } : {}), ...(dto.allowFractionalSale !== undefined ? { allowFractionalSale: dto.allowFractionalSale } : {}),
         ...(dto.presentation !== undefined ? { presentation: this.optionalText(dto.presentation) } : {}),
         ...(dto.availableForSale !== undefined ? { availableForSale: dto.availableForSale } : {}),
+        ...(dto.requiresPreparation !== undefined ? { requiresPreparation: dto.requiresPreparation } : {}),
+        ...(dto.preparationStation !== undefined ? { preparationStation: dto.preparationStation } : {}),
         ...(dto.taxExempt !== undefined ? { taxExempt: dto.taxExempt, ...(dto.taxExempt ? { taxRate: 0 } : {}) } : {}),
         ...(dto.taxRate !== undefined && !dto.taxExempt ? { taxRate: dto.taxRate } : {}), ...(dto.imageUrl !== undefined ? { imageUrl: this.optionalText(dto.imageUrl) } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
@@ -207,6 +216,44 @@ export class CatalogService {
       await tx.auditLog.create({ data: { businessId: user.businessId, userId: user.id, action: 'INVENTORY_ADJUSTED', entityType: 'InventoryMovement', entityId: movement.id, before: this.json(inventory), after: this.json(updated), reason: dto.reason.trim() } });
       return { inventory: updated, movement };
     });
+  }
+
+  async updateProductRecipe(user: AuthenticatedUser, productId: string, dto: UpdateProductRecipeDto) {
+    const product = await this.prisma.product.findFirst({ where: { id: productId, businessId: user.businessId } });
+    if (!product) throw new NotFoundException('Producto no encontrado.');
+    const ingredientIds = dto.items.map((item) => item.ingredientProductId);
+    if (ingredientIds.includes(productId)) throw new BadRequestException('Un producto no puede ser ingrediente de sí mismo.');
+    if (new Set(ingredientIds).size !== ingredientIds.length) throw new BadRequestException('No repita ingredientes en la receta.');
+    const ingredients = await this.prisma.product.findMany({ where: { id: { in: ingredientIds }, businessId: user.businessId, status: 'ACTIVE' }, select: { id: true } });
+    if (ingredients.length !== ingredientIds.length) throw new BadRequestException('Uno o más ingredientes no existen o están inactivos.');
+    const before = await this.prisma.productRecipeItem.findMany({ where: { productId } });
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.productRecipeItem.deleteMany({ where: { productId } });
+      if (dto.items.length) await tx.productRecipeItem.createMany({ data: dto.items.map((item) => ({ productId, ingredientProductId: item.ingredientProductId, quantity: item.quantity })) });
+      return tx.productRecipeItem.findMany({ where: { productId }, include: { ingredient: { select: { id: true, internalCode: true, name: true, inventoryUnit: true, purchasePrice: true } } }, orderBy: { ingredient: { name: 'asc' } } });
+    });
+    await this.audit(user, 'PRODUCT_RECIPE_UPDATED', 'Product', productId, before, result);
+    return result;
+  }
+
+  async updateProductModifiers(user: AuthenticatedUser, productId: string, dto: UpdateProductModifiersDto) {
+    const product = await this.prisma.product.findFirst({ where: { id: productId, businessId: user.businessId } });
+    if (!product) throw new NotFoundException('Producto no encontrado.');
+    for (const group of dto.groups) {
+      if (group.minSelections > group.maxSelections) throw new BadRequestException(`El mínimo de ${group.name} no puede superar el máximo.`);
+      if (group.maxSelections > group.options.length) throw new BadRequestException(`El máximo de ${group.name} supera sus opciones disponibles.`);
+      if (group.required && group.minSelections < 1) throw new BadRequestException(`${group.name} es obligatorio y debe requerir al menos una selección.`);
+      if (new Set(group.options.map((option) => option.name.trim().toLocaleLowerCase())).size !== group.options.length) throw new BadRequestException(`No repita opciones en ${group.name}.`);
+    }
+    if (new Set(dto.groups.map((group) => group.name.trim().toLocaleLowerCase())).size !== dto.groups.length) throw new BadRequestException('No repita nombres de grupos modificadores.');
+    const before = await this.prisma.productModifierGroup.findMany({ where: { productId }, include: { options: true } });
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.productModifierGroup.deleteMany({ where: { productId } });
+      for (const [groupIndex, group] of dto.groups.entries()) await tx.productModifierGroup.create({ data: { productId, name: group.name.trim(), required: group.required, minSelections: group.minSelections, maxSelections: group.maxSelections, sortOrder: groupIndex, options: { create: group.options.map((option, optionIndex) => ({ name: option.name.trim(), priceDelta: option.priceDelta, sortOrder: optionIndex })) } } });
+      return tx.productModifierGroup.findMany({ where: { productId }, include: { options: { orderBy: { sortOrder: 'asc' } } }, orderBy: { sortOrder: 'asc' } });
+    });
+    await this.audit(user, 'PRODUCT_MODIFIERS_UPDATED', 'Product', productId, before, result);
+    return result;
   }
 
   private authorizedBranch(user: AuthenticatedUser, branchId?: string) { const selected = branchId ?? user.branches[0]?.id; if (!selected || !user.branches.some((branch) => branch.id === selected)) throw new ForbiddenException('La sucursal no está autorizada.'); return selected; }

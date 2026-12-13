@@ -12,6 +12,8 @@ import { CreateInventoryEntryDto } from './dto/create-inventory-entry.dto';
 import { CreateInventoryCountDto } from './dto/create-inventory-count.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { UpdateProductRecipeDto } from './dto/update-product-recipe.dto';
+import { UpdateProductModifiersDto } from './dto/update-product-modifiers.dto';
 
 @Controller('catalog')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -65,6 +67,12 @@ export class CatalogController {
 
   @Patch('products/:productId') @Permissions('products.manage')
   updateProduct(@CurrentUser() user: AuthenticatedUser, @Param('productId') productId: string, @Body() dto: UpdateProductDto) { return this.catalog.updateProduct(user, productId, dto); }
+
+  @Patch('products/:productId/recipe') @Permissions('products.manage')
+  updateProductRecipe(@CurrentUser() user: AuthenticatedUser, @Param('productId') productId: string, @Body() dto: UpdateProductRecipeDto) { return this.catalog.updateProductRecipe(user, productId, dto); }
+
+  @Patch('products/:productId/modifiers') @Permissions('products.manage')
+  updateProductModifiers(@CurrentUser() user: AuthenticatedUser, @Param('productId') productId: string, @Body() dto: UpdateProductModifiersDto) { return this.catalog.updateProductModifiers(user, productId, dto); }
 
   @Post('products/:productId/adjust-inventory') @Permissions('inventory.adjust')
   adjustInventory(@CurrentUser() user: AuthenticatedUser, @Param('productId') productId: string, @Body() dto: AdjustInventoryDto) { return this.catalog.adjustInventory(user, productId, dto); }

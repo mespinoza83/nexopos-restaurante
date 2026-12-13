@@ -18,6 +18,13 @@ enum ProductStatus {
   INACTIVE
 }
 
+enum PreparationStation {
+  KITCHEN
+  BAR
+  GRILL
+  DESSERT
+}
+
 enum InvoiceStatus {
   DRAFT
   PAID
@@ -93,92 +100,295 @@ enum InventoryCountStatus {
   VOIDED
 }
 
+enum RestaurantTableStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+  OUT_OF_SERVICE
+}
+
+enum RestaurantTableShape {
+  SQUARE
+  RECTANGLE
+  ROUND
+}
+
+enum RestaurantOrderStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+enum RestaurantServiceType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+}
+
+enum DeliveryStatus {
+  PENDING
+  PREPARING
+  READY
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum KitchenTicketStatus {
+  PENDING
+  PREPARING
+  READY
+  CANCELLED
+}
+
+enum KitchenItemStatus {
+  PENDING
+  PREPARING
+  READY
+  CANCELLED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
 model Business {
-  id                String   @id @default(uuid()) @db.Uuid
-  legalName         String
-  commercialName    String?
-  taxId             String?
-  address           String?
-  phone             String?
-  email             String?
-  logoUrl           String?
-  defaultCurrency   String   @default("NIO") @db.Char(3)
-  exchangeRate      Decimal  @default(1) @db.Decimal(14, 6)
-  ivaRate           Decimal  @default(15) @db.Decimal(5, 2)
-  taxesEnabled      Boolean  @default(true)
-  invoicesElectronic Boolean  @default(false)
-  receiptMessage    String?
-  timezone          String   @default("America/Managua")
-  receiptPaperWidth Int      @default(80)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-  branches          Branch[]
-  users             User[]
-  roles             Role[]
-  permissions       Permission[]
-  categories        Category[]
-  products          Product[]
-  measurementUnits MeasurementUnit[]
-  paymentMethods    PaymentMethod[]
-  banks             Bank[]
-  auditLogs         AuditLog[]
+  id                 String            @id @default(uuid()) @db.Uuid
+  legalName          String
+  commercialName     String?
+  taxId              String?
+  address            String?
+  phone              String?
+  email              String?
+  logoUrl            String?
+  defaultCurrency    String            @default("NIO") @db.Char(3)
+  exchangeRate       Decimal           @default(1) @db.Decimal(14, 6)
+  ivaRate            Decimal           @default(15) @db.Decimal(5, 2)
+  taxesEnabled       Boolean           @default(true)
+  invoicesElectronic Boolean           @default(false)
+  receiptMessage     String?
+  timezone           String            @default("America/Managua")
+  receiptPaperWidth  Int               @default(80)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  branches           Branch[]
+  users              User[]
+  roles              Role[]
+  permissions        Permission[]
+  categories         Category[]
+  products           Product[]
+  measurementUnits   MeasurementUnit[]
+  paymentMethods     PaymentMethod[]
+  banks              Bank[]
+  auditLogs          AuditLog[]
 }
 
 model MeasurementUnit {
-  id           String        @id @default(uuid()) @db.Uuid
-  businessId   String        @db.Uuid
+  id           String   @id @default(uuid()) @db.Uuid
+  businessId   String   @db.Uuid
   code         String
   name         String
   abbreviation String
-  decimals     Int           @default(2)
-  active       Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  business     Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  decimals     Int      @default(2)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@unique([businessId, code])
   @@index([businessId, active])
 }
 
 model Branch {
-  id          String   @id @default(uuid()) @db.Uuid
-  businessId  String   @db.Uuid
-  code        String
-  name        String
-  address     String?
-  phone       String?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  business    Business @relation(fields: [businessId], references: [id])
-  users       UserBranch[]
-  inventory   BranchInventory[]
-  registers   CashRegister[]
-  terminals   PosTerminal[]
-  invoices    Invoice[]
-  sequences   InvoiceSequence[]
-  movements   InventoryMovement[]
+  id               String              @id @default(uuid()) @db.Uuid
+  businessId       String              @db.Uuid
+  code             String
+  name             String
+  address          String?
+  phone            String?
+  active           Boolean             @default(true)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  business         Business            @relation(fields: [businessId], references: [id])
+  users            UserBranch[]
+  inventory        BranchInventory[]
+  registers        CashRegister[]
+  terminals        PosTerminal[]
+  invoices         Invoice[]
+  sequences        InvoiceSequence[]
+  movements        InventoryMovement[]
   inventoryEntries InventoryEntry[]
-  inventoryCounts InventoryCount[]
+  inventoryCounts  InventoryCount[]
+  reservations     RestaurantReservation[]
+  restaurantOrders RestaurantOrder[]
+  floorPlans       FloorPlan[]
+
   @@unique([businessId, code])
 }
 
+model FloorPlan {
+  id        String            @id @default(uuid()) @db.Uuid
+  branchId  String            @db.Uuid
+  name      String
+  active    Boolean           @default(true)
+  sortOrder Int               @default(0)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  branch    Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  tables    RestaurantTable[]
+
+  @@unique([branchId, name])
+  @@index([branchId, active, sortOrder])
+}
+
+model RestaurantTable {
+  id          String                @id @default(uuid()) @db.Uuid
+  floorPlanId String                @db.Uuid
+  code        String
+  name        String
+  capacity    Int                   @default(4)
+  status      RestaurantTableStatus @default(AVAILABLE)
+  shape       RestaurantTableShape  @default(SQUARE)
+  positionX   Int                   @default(0)
+  positionY   Int                   @default(0)
+  width       Int                   @default(120)
+  height      Int                   @default(80)
+  active      Boolean               @default(true)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  floorPlan   FloorPlan             @relation(fields: [floorPlanId], references: [id], onDelete: Restrict)
+  orders      RestaurantOrder[]
+  reservations RestaurantReservation[]
+
+  @@unique([floorPlanId, code])
+  @@index([floorPlanId, active, status])
+}
+
+model RestaurantReservation {
+  id          String            @id @default(uuid()) @db.Uuid
+  branchId    String            @db.Uuid
+  tableId     String?           @db.Uuid
+  createdById String            @db.Uuid
+  customerName String
+  phone       String
+  partySize   Int
+  reservedAt  DateTime
+  durationMinutes Int           @default(90)
+  status      ReservationStatus @default(PENDING)
+  notes       String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  branch      Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  table       RestaurantTable?  @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, reservedAt, status])
+  @@index([tableId, reservedAt])
+}
+
+model RestaurantOrder {
+  id          String                @id @default(uuid()) @db.Uuid
+  branchId    String                @db.Uuid
+  tableId     String?               @db.Uuid
+  createdById String                @db.Uuid
+  assignedWaiterId String?          @db.Uuid
+  driverId    String?               @db.Uuid
+  serviceType RestaurantServiceType @default(DINE_IN)
+  customerName String?
+  customerPhone String?
+  deliveryAddress String?
+  deliveryFee Decimal               @default(0) @db.Decimal(14, 2)
+  promisedAt DateTime?
+  deliveryStatus DeliveryStatus?
+  dispatchedAt DateTime?
+  deliveredAt DateTime?
+  status      RestaurantOrderStatus @default(OPEN)
+  guestCount  Int                   @default(1)
+  notes       String?
+  data        Json
+  settledData Json                  @default("{}")
+  openedAt    DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  servedAt    DateTime?
+  closedAt    DateTime?
+  invoiceId   String?               @unique @db.Uuid
+  branch      Branch                @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  table       RestaurantTable?      @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  assignedWaiter User?              @relation("AssignedRestaurantOrders", fields: [assignedWaiterId], references: [id], onDelete: Restrict)
+  driver      User?                 @relation("DeliveryDriverOrders", fields: [driverId], references: [id], onDelete: Restrict)
+  kitchenTickets KitchenTicket[]
+  invoices    Invoice[]             @relation("RestaurantOrderInvoices")
+
+  @@index([tableId, status])
+  @@index([branchId, serviceType, status])
+  @@index([createdById, status])
+  @@index([assignedWaiterId, status])
+  @@index([driverId, deliveryStatus])
+}
+
+model KitchenTicket {
+  id        String              @id @default(uuid()) @db.Uuid
+  orderId   String              @db.Uuid
+  number    Int
+  status    KitchenTicketStatus @default(PENDING)
+  notes     String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  readyAt   DateTime?
+  order     RestaurantOrder     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  items     KitchenTicketItem[]
+
+  @@unique([orderId, number])
+  @@index([status, createdAt])
+}
+
+model KitchenTicketItem {
+  id        String            @id @default(uuid()) @db.Uuid
+  ticketId  String            @db.Uuid
+  productId String            @db.Uuid
+  orderLineId String?
+  productName String
+  preparationStation PreparationStation @default(KITCHEN)
+  quantity  Decimal           @db.Decimal(14, 2)
+  notes     String?
+  status    KitchenItemStatus @default(PENDING)
+  startedAt DateTime?
+  readyAt   DateTime?
+  cancelledAt DateTime?
+  cancelledById String?       @db.Uuid
+  cancellationReason String?
+  ticket    KitchenTicket     @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, status])
+  @@index([productId])
+  @@index([orderLineId])
+  @@index([preparationStation, status])
+}
+
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  businessId   String     @db.Uuid
+  id           String       @id @default(uuid()) @db.Uuid
+  businessId   String       @db.Uuid
   email        String
   passwordHash String
   firstName    String
   lastName     String
-  status       UserStatus @default(ACTIVE)
+  status       UserStatus   @default(ACTIVE)
   lastLoginAt  DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  business     Business   @relation(fields: [businessId], references: [id])
+  assignedRestaurantOrders RestaurantOrder[] @relation("AssignedRestaurantOrders")
+  tipInvoices Invoice[] @relation("InvoiceTipWaiter")
+  deliveryOrders RestaurantOrder[] @relation("DeliveryDriverOrders")
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  business     Business     @relation(fields: [businessId], references: [id])
   roles        UserRole[]
   branches     UserBranch[]
-  invoices     Invoice[]  @relation("InvoiceCreator")
+  invoices     Invoice[]    @relation("InvoiceCreator")
   auditLogs    AuditLog[]
+
   @@unique([businessId, email])
 }
 
@@ -192,6 +402,7 @@ model Role {
   business    Business         @relation(fields: [businessId], references: [id])
   permissions RolePermission[]
   users       UserRole[]
+
   @@unique([businessId, code])
 }
 
@@ -203,6 +414,7 @@ model Permission {
   description String?
   business    Business         @relation(fields: [businessId], references: [id])
   roles       RolePermission[]
+
   @@unique([businessId, code])
 }
 
@@ -211,6 +423,7 @@ model RolePermission {
   permissionId String     @db.Uuid
   role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
   permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
   @@id([roleId, permissionId])
 }
 
@@ -219,6 +432,7 @@ model UserRole {
   roleId String @db.Uuid
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
   @@id([userId, roleId])
 }
 
@@ -227,55 +441,102 @@ model UserBranch {
   branchId String @db.Uuid
   user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
   @@id([userId, branchId])
 }
 
 model Category {
-  id         String   @id @default(uuid()) @db.Uuid
-  businessId String   @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
+  businessId String    @db.Uuid
   name       String
-  active     Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  business   Business @relation(fields: [businessId], references: [id])
+  active     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  business   Business  @relation(fields: [businessId], references: [id])
   products   Product[]
+
   @@unique([businessId, name])
 }
 
 model Product {
-  id                 String        @id @default(uuid()) @db.Uuid
-  businessId         String        @db.Uuid
-  categoryId         String        @db.Uuid
-  internalCode       String
-  barcode            String?
-  name               String
-  description        String?
-  purchasePrice      Decimal       @db.Decimal(14, 2)
-  profitMargin       Decimal       @default(0) @db.Decimal(5, 2)
-  salePrice          Decimal       @db.Decimal(14, 2)
-  taxRate            Decimal       @default(15) @db.Decimal(5, 2)
-  taxExempt          Boolean       @default(false)
-  status             ProductStatus @default(ACTIVE)
-  availableForSale   Boolean       @default(true)
-  inventoryUnit      String        @default("UNIT")
-  saleUnit           String        @default("UNIT")
-  saleUnitFactor     Decimal       @default(1) @db.Decimal(14, 6)
-  allowFractionalSale Boolean      @default(false)
-  presentation       String?
-  imageUrl           String?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
-  business           Business      @relation(fields: [businessId], references: [id])
-  category           Category      @relation(fields: [categoryId], references: [id])
-  inventory          BranchInventory[]
-  inventoryMovements InventoryMovement[]
-  invoiceItems       InvoiceItem[]
-  returnItems        ReturnItem[]
+  id                  String               @id @default(uuid()) @db.Uuid
+  businessId          String               @db.Uuid
+  categoryId          String               @db.Uuid
+  internalCode        String
+  barcode             String?
+  name                String
+  description         String?
+  purchasePrice       Decimal              @db.Decimal(14, 2)
+  profitMargin        Decimal              @default(0) @db.Decimal(5, 2)
+  salePrice           Decimal              @db.Decimal(14, 2)
+  taxRate             Decimal              @default(15) @db.Decimal(5, 2)
+  taxExempt           Boolean              @default(false)
+  status              ProductStatus        @default(ACTIVE)
+  availableForSale    Boolean              @default(true)
+  requiresPreparation Boolean              @default(true)
+  preparationStation  PreparationStation   @default(KITCHEN)
+  inventoryUnit       String               @default("UNIT")
+  saleUnit            String               @default("UNIT")
+  saleUnitFactor      Decimal              @default(1) @db.Decimal(14, 6)
+  allowFractionalSale Boolean              @default(false)
+  presentation        String?
+  imageUrl            String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  business            Business             @relation(fields: [businessId], references: [id])
+  category            Category             @relation(fields: [categoryId], references: [id])
+  inventory           BranchInventory[]
+  inventoryMovements  InventoryMovement[]
+  invoiceItems        InvoiceItem[]
+  returnItems         ReturnItem[]
   inventoryEntryItems InventoryEntryItem[]
   inventoryCountItems InventoryCountItem[]
+  recipeItems         ProductRecipeItem[] @relation("RecipeProduct")
+  usedInRecipes       ProductRecipeItem[] @relation("RecipeIngredient")
+  invoiceConsumptions InvoiceItemConsumption[]
+  modifierGroups      ProductModifierGroup[]
+
   @@unique([businessId, internalCode])
   @@unique([businessId, barcode])
   @@index([businessId, name])
+}
+
+model ProductRecipeItem {
+  productId           String  @db.Uuid
+  ingredientProductId String  @db.Uuid
+  quantity            Decimal @db.Decimal(14, 2)
+  product              Product @relation("RecipeProduct", fields: [productId], references: [id], onDelete: Cascade)
+  ingredient           Product @relation("RecipeIngredient", fields: [ingredientProductId], references: [id], onDelete: Restrict)
+
+  @@id([productId, ingredientProductId])
+  @@index([ingredientProductId])
+}
+
+model ProductModifierGroup {
+  id            String   @id @default(uuid()) @db.Uuid
+  productId     String   @db.Uuid
+  name          String
+  required      Boolean  @default(false)
+  minSelections Int      @default(0)
+  maxSelections Int      @default(1)
+  sortOrder     Int      @default(0)
+  active        Boolean  @default(true)
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  options       ProductModifierOption[]
+
+  @@index([productId, active, sortOrder])
+}
+
+model ProductModifierOption {
+  id         String   @id @default(uuid()) @db.Uuid
+  groupId    String   @db.Uuid
+  name       String
+  priceDelta Decimal  @default(0) @db.Decimal(14, 2)
+  sortOrder  Int      @default(0)
+  active     Boolean  @default(true)
+  group      ProductModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, active, sortOrder])
 }
 
 model BranchInventory {
@@ -286,6 +547,7 @@ model BranchInventory {
   updatedAt       DateTime @updatedAt
   branch          Branch   @relation(fields: [branchId], references: [id])
   product         Product  @relation(fields: [productId], references: [id])
+
   @@id([branchId, productId])
 }
 
@@ -305,37 +567,40 @@ model InventoryMovement {
   createdAt         DateTime              @default(now())
   branch            Branch                @relation(fields: [branchId], references: [id])
   product           Product               @relation(fields: [productId], references: [id])
+
   @@index([branchId, productId, createdAt])
 }
 
 model InventoryEntry {
-  id            String               @id @default(uuid()) @db.Uuid
-  branchId      String               @db.Uuid
-  number        String
-  reference     String?
-  source        String?
-  notes         String?
-  status        InventoryEntryStatus @default(CONFIRMED)
-  createdById   String               @db.Uuid
-  createdAt     DateTime             @default(now())
-  confirmedAt   DateTime?
-  voidedAt      DateTime?
-  branch        Branch               @relation(fields: [branchId], references: [id])
-  items         InventoryEntryItem[]
+  id          String               @id @default(uuid()) @db.Uuid
+  branchId    String               @db.Uuid
+  number      String
+  reference   String?
+  source      String?
+  notes       String?
+  status      InventoryEntryStatus @default(CONFIRMED)
+  createdById String               @db.Uuid
+  createdAt   DateTime             @default(now())
+  confirmedAt DateTime?
+  voidedAt    DateTime?
+  branch      Branch               @relation(fields: [branchId], references: [id])
+  items       InventoryEntryItem[]
+
   @@unique([branchId, number])
   @@index([branchId, createdAt])
 }
 
 model InventoryEntryItem {
-  id               String         @id @default(uuid()) @db.Uuid
-  inventoryEntryId String         @db.Uuid
-  productId        String         @db.Uuid
-  quantity         Decimal        @db.Decimal(14, 2)
-  unitCost         Decimal?       @db.Decimal(14, 2)
-  previousQuantity Decimal        @db.Decimal(14, 2)
-  resultingQuantity Decimal       @db.Decimal(14, 2)
-  inventoryEntry   InventoryEntry @relation(fields: [inventoryEntryId], references: [id], onDelete: Restrict)
-  product          Product        @relation(fields: [productId], references: [id])
+  id                String         @id @default(uuid()) @db.Uuid
+  inventoryEntryId  String         @db.Uuid
+  productId         String         @db.Uuid
+  quantity          Decimal        @db.Decimal(14, 2)
+  unitCost          Decimal?       @db.Decimal(14, 2)
+  previousQuantity  Decimal        @db.Decimal(14, 2)
+  resultingQuantity Decimal        @db.Decimal(14, 2)
+  inventoryEntry    InventoryEntry @relation(fields: [inventoryEntryId], references: [id], onDelete: Restrict)
+  product           Product        @relation(fields: [productId], references: [id])
+
   @@unique([inventoryEntryId, productId])
   @@index([productId])
 }
@@ -352,6 +617,7 @@ model InventoryCount {
   voidedAt    DateTime?
   branch      Branch               @relation(fields: [branchId], references: [id])
   items       InventoryCountItem[]
+
   @@unique([branchId, number])
   @@index([branchId, createdAt])
 }
@@ -365,44 +631,49 @@ model InventoryCountItem {
   difference       Decimal        @db.Decimal(14, 2)
   inventoryCount   InventoryCount @relation(fields: [inventoryCountId], references: [id], onDelete: Restrict)
   product          Product        @relation(fields: [productId], references: [id])
+
   @@unique([inventoryCountId, productId])
   @@index([productId])
 }
 
 model PaymentMethod {
-  id         String      @id @default(uuid()) @db.Uuid
-  businessId String      @db.Uuid
-  code       String
-  name       String
-  kind       PaymentKind
-  active     Boolean     @default(true)
-  business   Business    @relation(fields: [businessId], references: [id])
-  payments   InvoicePayment[]
+  id            String           @id @default(uuid()) @db.Uuid
+  businessId    String           @db.Uuid
+  code          String
+  name          String
+  kind          PaymentKind
+  active        Boolean          @default(true)
+  business      Business         @relation(fields: [businessId], references: [id])
+  payments      InvoicePayment[]
   returnRefunds ReturnRefund[]
+  tipInvoices Invoice[] @relation("InvoiceTipPaymentMethod")
+
   @@unique([businessId, code])
 }
 
 model Bank {
-  id         String   @id @default(uuid()) @db.Uuid
-  businessId String   @db.Uuid
+  id         String           @id @default(uuid()) @db.Uuid
+  businessId String           @db.Uuid
   name       String
-  active     Boolean  @default(true)
-  business   Business @relation(fields: [businessId], references: [id])
+  active     Boolean          @default(true)
+  business   Business         @relation(fields: [businessId], references: [id])
   terminals  PosTerminal[]
   payments   InvoicePayment[]
+
   @@unique([businessId, name])
 }
 
 model PosTerminal {
-  id       String   @id @default(uuid()) @db.Uuid
-  branchId String   @db.Uuid
-  bankId   String   @db.Uuid
+  id       String           @id @default(uuid()) @db.Uuid
+  branchId String           @db.Uuid
+  bankId   String           @db.Uuid
   code     String
   name     String
-  active   Boolean  @default(true)
-  branch   Branch   @relation(fields: [branchId], references: [id])
-  bank     Bank     @relation(fields: [bankId], references: [id])
+  active   Boolean          @default(true)
+  branch   Branch           @relation(fields: [branchId], references: [id])
+  bank     Bank             @relation(fields: [bankId], references: [id])
   payments InvoicePayment[]
+
   @@unique([branchId, code])
 }
 
@@ -414,24 +685,26 @@ model CashRegister {
   active   Boolean       @default(true)
   branch   Branch        @relation(fields: [branchId], references: [id])
   sessions CashSession[]
+
   @@unique([branchId, code])
 }
 
 model CashSession {
-  id            String            @id @default(uuid()) @db.Uuid
-  cashRegisterId String           @db.Uuid
-  openedById    String            @db.Uuid
-  openedAt      DateTime          @default(now())
-  openingAmount Decimal           @db.Decimal(14, 2)
-  closedAt      DateTime?
-  closedById    String?           @db.Uuid
-  expectedCash  Decimal?          @db.Decimal(14, 2)
-  countedCash   Decimal?          @db.Decimal(14, 2)
-  difference    Decimal?          @db.Decimal(14, 2)
-  status        CashSessionStatus @default(OPEN)
-  cashRegister  CashRegister      @relation(fields: [cashRegisterId], references: [id])
-  invoices      Invoice[]
-  movements     CashMovement[]
+  id             String            @id @default(uuid()) @db.Uuid
+  cashRegisterId String            @db.Uuid
+  openedById     String            @db.Uuid
+  openedAt       DateTime          @default(now())
+  openingAmount  Decimal           @db.Decimal(14, 2)
+  closedAt       DateTime?
+  closedById     String?           @db.Uuid
+  expectedCash   Decimal?          @db.Decimal(14, 2)
+  countedCash    Decimal?          @db.Decimal(14, 2)
+  difference     Decimal?          @db.Decimal(14, 2)
+  status         CashSessionStatus @default(OPEN)
+  cashRegister   CashRegister      @relation(fields: [cashRegisterId], references: [id])
+  invoices       Invoice[]
+  movements      CashMovement[]
+
   @@index([cashRegisterId, status])
 }
 
@@ -446,61 +719,74 @@ model CashMovement {
   createdById   String           @db.Uuid
   createdAt     DateTime         @default(now())
   cashSession   CashSession      @relation(fields: [cashSessionId], references: [id])
+
   @@index([cashSessionId, createdAt])
 }
 
 model Customer {
-  id         String   @id @default(uuid()) @db.Uuid
-  businessId String   @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
+  businessId String    @db.Uuid
   name       String
   taxId      String?
   phone      String?
   email      String?
-  active     Boolean  @default(true)
+  active     Boolean   @default(true)
   invoices   Invoice[]
+
   @@index([businessId, name])
 }
 
 model InvoiceSequence {
-  id       String   @id @default(uuid()) @db.Uuid
-  branchId String   @db.Uuid
-  series   String   @default("A")
-  next     Int      @default(1)
-  branch   Branch   @relation(fields: [branchId], references: [id])
+  id       String @id @default(uuid()) @db.Uuid
+  branchId String @db.Uuid
+  series   String @default("A")
+  next     Int    @default(1)
+  branch   Branch @relation(fields: [branchId], references: [id])
+
   @@unique([branchId, series])
 }
 
 model Invoice {
-  id             String        @id @default(uuid()) @db.Uuid
-  branchId       String        @db.Uuid
-  cashSessionId  String?       @db.Uuid
-  customerId     String?       @db.Uuid
-  createdById    String        @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  branchId       String            @db.Uuid
+  cashSessionId  String?           @db.Uuid
+  customerId     String?           @db.Uuid
+  createdById    String            @db.Uuid
+  restaurantOrderId String?        @db.Uuid
   number         String
-  idempotencyKey String?       @db.Uuid
-  currency       String        @db.Char(3)
-  exchangeRate   Decimal       @default(1) @db.Decimal(14, 6)
-  status         InvoiceStatus @default(DRAFT)
-  subtotal       Decimal       @default(0) @db.Decimal(14, 2)
-  discountTotal  Decimal       @default(0) @db.Decimal(14, 2)
-  taxTotal       Decimal       @default(0) @db.Decimal(14, 2)
-  total          Decimal       @default(0) @db.Decimal(14, 2)
-  changeAmount   Decimal       @default(0) @db.Decimal(14, 2)
+  idempotencyKey String?           @db.Uuid
+  currency       String            @db.Char(3)
+  exchangeRate   Decimal           @default(1) @db.Decimal(14, 6)
+  status         InvoiceStatus     @default(DRAFT)
+  subtotal       Decimal           @default(0) @db.Decimal(14, 2)
+  discountTotal  Decimal           @default(0) @db.Decimal(14, 2)
+  taxTotal       Decimal           @default(0) @db.Decimal(14, 2)
+  total          Decimal           @default(0) @db.Decimal(14, 2)
+  changeAmount   Decimal           @default(0) @db.Decimal(14, 2)
+  tipAmount      Decimal           @default(0) @db.Decimal(14, 2)
+  tipWaiterId    String?           @db.Uuid
+  tipPaymentMethodId String?       @db.Uuid
   voidReason     String?
   voidedAt       DateTime?
-  createdAt      DateTime      @default(now())
+  createdAt      DateTime          @default(now())
   paidAt         DateTime?
-  branch         Branch        @relation(fields: [branchId], references: [id])
-  cashSession    CashSession?  @relation(fields: [cashSessionId], references: [id])
-  customer       Customer?     @relation(fields: [customerId], references: [id])
-  createdBy      User          @relation("InvoiceCreator", fields: [createdById], references: [id])
+  branch         Branch            @relation(fields: [branchId], references: [id])
+  cashSession    CashSession?      @relation(fields: [cashSessionId], references: [id])
+  customer       Customer?         @relation(fields: [customerId], references: [id])
+  createdBy      User              @relation("InvoiceCreator", fields: [createdById], references: [id])
+  restaurantOrder RestaurantOrder? @relation("RestaurantOrderInvoices", fields: [restaurantOrderId], references: [id], onDelete: SetNull)
+  tipWaiter      User?             @relation("InvoiceTipWaiter", fields: [tipWaiterId], references: [id], onDelete: Restrict)
+  tipPaymentMethod PaymentMethod?  @relation("InvoiceTipPaymentMethod", fields: [tipPaymentMethodId], references: [id], onDelete: Restrict)
   items          InvoiceItem[]
   payments       InvoicePayment[]
   discounts      InvoiceDiscount[]
   returns        Return[]
+
   @@unique([branchId, number])
   @@unique([branchId, idempotencyKey])
   @@index([branchId, createdAt])
+  @@index([tipWaiterId, paidAt])
+  @@index([restaurantOrderId, paidAt])
 }
 
 model SuspendedSale {
@@ -512,39 +798,56 @@ model SuspendedSale {
   data        Json
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
   @@index([branchId, updatedAt])
   @@index([businessId])
 }
 
 model InvoiceItem {
-  id               String    @id @default(uuid()) @db.Uuid
-  invoiceId        String    @db.Uuid
-  productId        String    @db.Uuid
-  quantity         Decimal   @db.Decimal(14, 2)
-  saleUnit         String    @default("UNIT")
-  saleUnitFactor   Decimal   @default(1) @db.Decimal(14, 6)
-  unitPrice        Decimal   @db.Decimal(14, 2)
-  unitCost         Decimal   @db.Decimal(14, 2)
-  discountPercent  Decimal   @default(0) @db.Decimal(5, 2)
-  discountAmount   Decimal   @default(0) @db.Decimal(14, 2)
-  taxRate          Decimal   @default(0) @db.Decimal(5, 2)
-  taxAmount        Decimal   @default(0) @db.Decimal(14, 2)
-  lineTotal        Decimal   @db.Decimal(14, 2)
-  invoice          Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  product          Product   @relation(fields: [productId], references: [id])
-  returnItems      ReturnItem[]
+  id              String       @id @default(uuid()) @db.Uuid
+  invoiceId       String       @db.Uuid
+  productId       String       @db.Uuid
+  quantity        Decimal      @db.Decimal(14, 2)
+  saleUnit        String       @default("UNIT")
+  saleUnitFactor  Decimal      @default(1) @db.Decimal(14, 6)
+  unitPrice       Decimal      @db.Decimal(14, 2)
+  unitCost        Decimal      @db.Decimal(14, 2)
+  discountPercent Decimal      @default(0) @db.Decimal(5, 2)
+  discountAmount  Decimal      @default(0) @db.Decimal(14, 2)
+  taxRate         Decimal      @default(0) @db.Decimal(5, 2)
+  taxAmount       Decimal      @default(0) @db.Decimal(14, 2)
+  lineTotal       Decimal      @db.Decimal(14, 2)
+  invoice         Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  product         Product      @relation(fields: [productId], references: [id])
+  returnItems     ReturnItem[]
+  consumptions    InvoiceItemConsumption[]
+  modifiers       Json         @default("[]")
+}
+
+model InvoiceItemConsumption {
+  id            String      @id @default(uuid()) @db.Uuid
+  invoiceItemId String      @db.Uuid
+  productId     String      @db.Uuid
+  quantity      Decimal     @db.Decimal(14, 2)
+  unitCost      Decimal     @db.Decimal(14, 2)
+  invoiceItem   InvoiceItem @relation(fields: [invoiceItemId], references: [id], onDelete: Restrict)
+  product       Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([invoiceItemId, productId])
+  @@index([productId])
 }
 
 model InvoiceDiscount {
-  id           String        @id @default(uuid()) @db.Uuid
-  invoiceId    String        @db.Uuid
-  invoiceItemId String?      @db.Uuid
-  scope        DiscountScope
-  percent      Decimal       @default(0) @db.Decimal(5, 2)
-  amount       Decimal       @db.Decimal(14, 2)
-  reason       String
-  appliedById  String        @db.Uuid
-  invoice      Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  id            String        @id @default(uuid()) @db.Uuid
+  invoiceId     String        @db.Uuid
+  invoiceItemId String?       @db.Uuid
+  scope         DiscountScope
+  percent       Decimal       @default(0) @db.Decimal(5, 2)
+  amount        Decimal       @db.Decimal(14, 2)
+  reason        String
+  appliedById   String        @db.Uuid
+  invoice       Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
   @@index([invoiceId])
 }
 
@@ -564,22 +867,24 @@ model InvoicePayment {
   paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
   bank            Bank?         @relation(fields: [bankId], references: [id])
   posTerminal     PosTerminal?  @relation(fields: [posTerminalId], references: [id])
+
   @@index([invoiceId])
 }
 
 model Return {
-  id              String       @id @default(uuid()) @db.Uuid
-  invoiceId       String       @db.Uuid
-  number          String
-  status          ReturnStatus @default(PENDING)
-  reason          String
-  createdById     String       @db.Uuid
-  approvedById    String?      @db.Uuid
-  createdAt       DateTime     @default(now())
-  completedAt     DateTime?
-  invoice         Invoice      @relation(fields: [invoiceId], references: [id])
-  items           ReturnItem[]
-  refunds         ReturnRefund[]
+  id           String         @id @default(uuid()) @db.Uuid
+  invoiceId    String         @db.Uuid
+  number       String
+  status       ReturnStatus   @default(PENDING)
+  reason       String
+  createdById  String         @db.Uuid
+  approvedById String?        @db.Uuid
+  createdAt    DateTime       @default(now())
+  completedAt  DateTime?
+  invoice      Invoice        @relation(fields: [invoiceId], references: [id])
+  items        ReturnItem[]
+  refunds      ReturnRefund[]
+
   @@unique([number])
   @@index([invoiceId])
 }
@@ -622,5 +927,6 @@ model AuditLog {
   createdAt  DateTime @default(now())
   business   Business @relation(fields: [businessId], references: [id])
   user       User?    @relation(fields: [userId], references: [id])
+
   @@index([businessId, entityType, createdAt])
 }

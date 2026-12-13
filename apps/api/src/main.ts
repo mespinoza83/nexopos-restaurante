@@ -7,10 +7,22 @@ import { assertInstallationLicense } from './license/installation-license';
 async function bootstrap() {
   assertInstallationLicense();
   const app = await NestFactory.create(AppModule);
+  const configuredOrigins = (process.env.WEB_ORIGINS ?? process.env.WEB_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const allowedOrigins = new Set([
+    ...configuredOrigins,
+    ...(process.env.NODE_ENV === 'production'
+      ? configuredOrigins.length === 0
+        ? ['http://localhost:3010']
+        : []
+      : ['http://localhost:3000', 'http://localhost:3010']),
+  ]);
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
   app.enableCors({
-    origin: process.env.WEB_ORIGIN ?? 'http://localhost:3010',
+    origin: [...allowedOrigins],
     credentials: true,
   });
   app.useGlobalPipes(

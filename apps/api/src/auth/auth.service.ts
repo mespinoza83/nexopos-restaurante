@@ -38,8 +38,13 @@ export class AuthService {
   async refresh(refreshToken: string) {
     try {
       const payload = await this.jwt.verifyAsync<AuthTokenPayload>(refreshToken, { secret: process.env.JWT_REFRESH_SECRET ?? process.env.JWT_ACCESS_SECRET });
-      const user = await this.getAuthenticatedUser(payload);
-      return { ...(await this.createTokens(payload)), user };
+      const sessionPayload: AuthTokenPayload = {
+        sub: payload.sub,
+        businessId: payload.businessId,
+        ...(payload.branchId ? { branchId: payload.branchId } : {}),
+      };
+      const user = await this.getAuthenticatedUser(sessionPayload);
+      return { ...(await this.createTokens(sessionPayload)), user };
     } catch {
       throw new UnauthorizedException('La sesión de renovación es inválida o expiró.');
     }

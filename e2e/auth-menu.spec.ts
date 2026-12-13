@@ -40,7 +40,9 @@ test.describe('administrador autenticado', () => {
 
   test('permite abrir Administración y regresar al resumen', async ({ page }) => {
     await page.getByRole('button', { name: /Administración/ }).click();
-    await expect(page.getByRole('heading', { name: 'Administración', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Usuarios/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Personal/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Configuración/ })).toBeVisible();
 
     await page.getByRole('button', { name: /Resumen/ }).click();
     await expect(page.getByRole('heading', { name: 'Resumen', exact: true })).toBeVisible();

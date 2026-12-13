@@ -7,7 +7,7 @@ export type MainSection = 'dashboard' | 'sales' | 'inventory' | 'cash' | 'report
 type Props = { active: MainSection; userName: string; userRole?: string; permissions?: string[]; actions: Record<MainSection, () => void>; onLogout: () => void; loggingOut?: boolean };
 
 const menuPermissions: Partial<Record<MainSection, string[]>> = {
-  sales: ['sales.create', 'sales.read'],
+  sales: ['sales.create', 'sales.read', 'restaurant.kitchen.read', 'restaurant.kitchen.manage', 'restaurant.delivery.read', 'restaurant.delivery.manage'],
   inventory: ['products.read', 'products.manage', 'inventory.read', 'inventory.adjust'],
   cash: ['cash.manage'],
   reports: ['reports.read', 'reports.sensitive.read'],

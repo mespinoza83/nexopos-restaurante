@@ -1,0 +1,10 @@
+CREATE TYPE "KitchenTicketStatus" AS ENUM ('PENDING', 'PREPARING', 'READY', 'CANCELLED');
+CREATE TYPE "KitchenItemStatus" AS ENUM ('PENDING', 'PREPARING', 'READY', 'CANCELLED');
+CREATE TABLE "KitchenTicket" ("id" UUID NOT NULL,"orderId" UUID NOT NULL,"number" INTEGER NOT NULL,"status" "KitchenTicketStatus" NOT NULL DEFAULT 'PENDING',"notes" TEXT,"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,"updatedAt" TIMESTAMP(3) NOT NULL,"readyAt" TIMESTAMP(3),CONSTRAINT "KitchenTicket_pkey" PRIMARY KEY ("id"));
+CREATE TABLE "KitchenTicketItem" ("id" UUID NOT NULL,"ticketId" UUID NOT NULL,"productId" UUID NOT NULL,"productName" TEXT NOT NULL,"quantity" DECIMAL(14,2) NOT NULL,"notes" TEXT,"status" "KitchenItemStatus" NOT NULL DEFAULT 'PENDING',"startedAt" TIMESTAMP(3),"readyAt" TIMESTAMP(3),CONSTRAINT "KitchenTicketItem_pkey" PRIMARY KEY ("id"));
+CREATE UNIQUE INDEX "KitchenTicket_orderId_number_key" ON "KitchenTicket"("orderId","number");
+CREATE INDEX "KitchenTicket_status_createdAt_idx" ON "KitchenTicket"("status","createdAt");
+CREATE INDEX "KitchenTicketItem_ticketId_status_idx" ON "KitchenTicketItem"("ticketId","status");
+CREATE INDEX "KitchenTicketItem_productId_idx" ON "KitchenTicketItem"("productId");
+ALTER TABLE "KitchenTicket" ADD CONSTRAINT "KitchenTicket_orderId_fkey" FOREIGN KEY ("orderId") REFERENCES "RestaurantOrder"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "KitchenTicketItem" ADD CONSTRAINT "KitchenTicketItem_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "KitchenTicket"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

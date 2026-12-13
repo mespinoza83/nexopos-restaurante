@@ -39,7 +39,7 @@ export class SalesService {
 
   async list(user: AuthenticatedUser, branchId?: string) {
     const selectedBranchId = this.authorizedBranch(user, branchId);
-    return this.prisma.invoice.findMany({ where: { branchId: selectedBranchId }, include: { customer: true, createdBy: { select: { firstName: true, lastName: true } }, items: { include: { product: { select: { name: true, internalCode: true } } } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true, returns: { where: { status: 'COMPLETED' }, include: { items: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
+    return this.prisma.invoice.findMany({ where: { branchId: selectedBranchId }, include: { customer: true, createdBy: { select: { firstName: true, lastName: true } }, tipWaiter: { select: { firstName: true, lastName: true } }, items: { include: { product: { select: { name: true, internalCode: true } } } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true, returns: { where: { status: 'COMPLETED' }, include: { items: true } } }, orderBy: { createdAt: 'desc' }, take: 100 });
   }
 
   async history(user: AuthenticatedUser, query: Record<string, string | undefined>) {
@@ -52,7 +52,7 @@ export class SalesService {
     const status = Object.values(InvoiceStatus).includes(query.status as InvoiceStatus) ? query.status as InvoiceStatus : undefined;
     const where: Prisma.InvoiceWhereInput = { branchId, ...(status ? { status } : {}), ...(query.userId ? { createdById: query.userId } : {}), ...(query.paymentMethodId ? { payments: { some: { paymentMethodId: query.paymentMethodId } } } : {}), ...((dateFrom || dateTo) ? { createdAt: { ...(dateFrom ? { gte: dateFrom } : {}), ...(dateTo ? { lte: dateTo } : {}) } } : {}), ...(search ? { OR: [{ number: { contains: search, mode: 'insensitive' } }, { customer: { name: { contains: search, mode: 'insensitive' } } }, { items: { some: { product: { OR: [{ name: { contains: search, mode: 'insensitive' } }, { internalCode: { contains: search, mode: 'insensitive' } }, { barcode: { contains: search, mode: 'insensitive' } }] } } } }, { payments: { some: { reference: { contains: search, mode: 'insensitive' } } } }] } : {}) };
     const totalsWhere: Prisma.InvoiceWhereInput = { AND: [where, { status: { not: InvoiceStatus.VOIDED } }] };
-    const include = { customer: true, createdBy: { select: { id: true, firstName: true, lastName: true } }, items: { include: { product: { select: { name: true, internalCode: true } } } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true, returns: { where: { status: 'COMPLETED' as const }, include: { items: true } } };
+    const include = { customer: true, createdBy: { select: { id: true, firstName: true, lastName: true } }, tipWaiter: { select: { firstName: true, lastName: true } }, items: { include: { product: { select: { name: true, internalCode: true } } } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true, returns: { where: { status: 'COMPLETED' as const }, include: { items: true } } };
     const [items, totalRecords, totals, users, paymentMethods, business] = await Promise.all([
       this.prisma.invoice.findMany({ where, include, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
       this.prisma.invoice.count({ where }),
@@ -141,7 +141,9 @@ export class SalesService {
     const branchId = this.authorizedBranch(user, dto.branchId);
     if (dto.idempotencyKey) { const existing = await this.prisma.invoice.findUnique({ where: { branchId_idempotencyKey: { branchId, idempotencyKey: dto.idempotencyKey } }, include: { items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true } }); if (existing) return existing; }
     const productIds = [...new Set(dto.items.map((item) => item.productId))];
+    /* Multiple lines of the same product are valid when their modifiers differ.
     if (productIds.length !== dto.items.length) throw new BadRequestException('No repita productos en la venta; aumente la cantidad de la línea existente.');
+    */
     const hasDiscount = (dto.discountPercent ?? 0) > 0 || dto.items.some((item) => (item.discountPercent ?? 0) > 0);
     if (hasDiscount && !user.permissions.includes('sales.discount')) throw new ForbiddenException('No tiene permiso para aplicar descuentos.');
     if ((dto.discountPercent ?? 0) > 0 && !dto.discountReason?.trim()) throw new BadRequestException('Indique el motivo del descuento de factura.');
@@ -150,38 +152,73 @@ export class SalesService {
     return this.prisma.$transaction(async (tx) => {
       const business = await tx.business.findUnique({ where: { id: user.businessId } });
       if (!business) throw new NotFoundException('Negocio no encontrado.');
+      const restaurantOrder = dto.orderId ? await tx.restaurantOrder.findFirst({ where: { id: dto.orderId, status: 'OPEN', branchId } }) : null;
+      if (dto.orderId && !restaurantOrder) throw new BadRequestException('La comanda no está abierta o no pertenece a esta sucursal.');
+      const orderData = restaurantOrder?.data as { items?: Array<{ lineId?: string; productId: string; quantity: number; [key: string]: unknown }>; [key: string]: unknown } | undefined;
+      if (restaurantOrder) {
+        const available = new Map((orderData?.items ?? []).map((item) => [item.lineId ?? item.productId, Number(item.quantity)]));
+        for (const item of dto.items) if (item.quantity > (available.get(item.lineId ?? item.productId) ?? 0)) throw new BadRequestException('La cantidad a cobrar supera el saldo pendiente de la comanda.');
+      }
       const invoiceCurrency = dto.currency ?? business.defaultCurrency;
       const exchangeRate = Number(business.exchangeRate);
       if (!['NIO', 'USD'].includes(invoiceCurrency)) throw new BadRequestException('Moneda de venta no válida.');
       if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) throw new BadRequestException('Configure una tasa de cambio válida antes de vender.');
       const conversionFactor = currencyFactor(business.defaultCurrency, invoiceCurrency, exchangeRate);
       if (dto.customerId) { const customer = await tx.customer.findFirst({ where: { id: dto.customerId, businessId: user.businessId, active: true } }); if (!customer) throw new BadRequestException('Cliente no válido.'); }
-      const products = await tx.product.findMany({ where: { id: { in: productIds }, businessId: user.businessId }, include: { inventory: { where: { branchId } } } });
+      const products = await tx.product.findMany({
+        where: { id: { in: productIds }, businessId: user.businessId },
+        include: {
+          inventory: { where: { branchId } },
+          recipeItems: { include: { ingredient: { include: { inventory: { where: { branchId } } } } } },
+          modifierGroups: { where: { active: true }, include: { options: { where: { active: true } } }, orderBy: { sortOrder: 'asc' } },
+        },
+      });
       if (products.length !== productIds.length) throw new BadRequestException('Uno o más productos no existen.');
       const productMap = new Map(products.map((product) => [product.id, product]));
       const prepared = dto.items.map((item) => {
         const product = productMap.get(item.productId)!;
+        const stock = product.recipeItems.length ? Number.MAX_SAFE_INTEGER : Number(product.inventory[0]?.quantity ?? 0);
         if (product.status !== 'ACTIVE' || !product.availableForSale) throw new BadRequestException(`${product.name} no está disponible para venta.`);
-        const stock = Number(product.inventory[0]?.quantity ?? 0);
         if (!isValidSaleQuantity(item.quantity, product.allowFractionalSale)) throw new BadRequestException(`${product.name} sólo se vende en cantidades enteras.`);
         const saleUnitFactor = Number(product.saleUnitFactor);
         const stockQuantity = inventoryQuantityForSale(item.quantity, saleUnitFactor);
+        const consumptions = product.recipeItems.length
+          ? product.recipeItems.map((recipe) => ({ productId: recipe.ingredientProductId, name: recipe.ingredient.name, inventoryUnit: recipe.ingredient.inventoryUnit, quantity: Number(recipe.quantity) * item.quantity, stock: Number(recipe.ingredient.inventory[0]?.quantity ?? 0), unitCost: Number(recipe.ingredient.purchasePrice) }))
+          : [{ productId: product.id, name: product.name, inventoryUnit: product.inventoryUnit, quantity: stockQuantity, stock: Number(product.inventory[0]?.quantity ?? 0), unitCost: Number(product.purchasePrice) }];
+        const recipeUnitCost = product.recipeItems.length ? product.recipeItems.reduce((sum, recipe) => sum + Number(recipe.quantity) * Number(recipe.ingredient.purchasePrice), 0) : Number(product.purchasePrice) * saleUnitFactor;
         if (stock < stockQuantity && !user.permissions.includes('sales.negative_inventory')) throw new BadRequestException(`Existencia insuficiente para ${product.name}. Disponible: ${stock.toFixed(2)} ${product.inventoryUnit}.`);
-        const configuredPrice = money(Number(product.salePrice) * conversionFactor);
+        const selectedIds = new Set(item.modifierOptionIds ?? []);
+        const modifiers = product.modifierGroups.flatMap((group) => {
+          const selected = group.options.filter((option) => selectedIds.has(option.id));
+          const minimum = group.required ? Math.max(1, group.minSelections) : group.minSelections;
+          if (selected.length < minimum || selected.length > group.maxSelections) throw new BadRequestException(`${group.name} requiere entre ${minimum} y ${group.maxSelections} selecciones.`);
+          return selected.map((option) => ({ groupId: group.id, groupName: group.name, optionId: option.id, optionName: option.name, priceDelta: Number(option.priceDelta) }));
+        });
+        const validOptionIds = new Set(product.modifierGroups.flatMap((group) => group.options.map((option) => option.id)));
+        if ([...selectedIds].some((id) => !validOptionIds.has(id))) throw new BadRequestException(`Una opción seleccionada para ${product.name} ya no está disponible.`);
+        const configuredPrice = money((Number(product.salePrice) + modifiers.reduce((sum, modifier) => sum + modifier.priceDelta, 0)) * conversionFactor);
         if (item.unitPrice !== undefined && money(item.unitPrice) !== configuredPrice && !user.permissions.includes('prices.change')) throw new ForbiddenException(`No tiene permiso para cambiar el precio de ${product.name}.`);
         const unitPrice = item.unitPrice ?? configuredPrice;
         const base = money(unitPrice * item.quantity);
         const discountPercent = item.discountPercent ?? 0;
         const itemDiscount = money(base * discountPercent / 100);
-        return { item, product, stock, stockQuantity, saleUnitFactor, unitPrice, base, discountPercent, itemDiscount, netBeforeInvoiceDiscount: base - itemDiscount };
+        return { item, product, modifiers, consumptions, recipeUnitCost, saleUnitFactor, unitPrice, base, discountPercent, itemDiscount, netBeforeInvoiceDiscount: base - itemDiscount };
       });
+      const inventoryConsumption = new Map<string, { name: string; inventoryUnit: string; quantity: number; stock: number }>();
+      for (const line of prepared) for (const consumption of line.consumptions) {
+        const current = inventoryConsumption.get(consumption.productId);
+        inventoryConsumption.set(consumption.productId, { name: consumption.name, inventoryUnit: consumption.inventoryUnit, stock: consumption.stock, quantity: (current?.quantity ?? 0) + consumption.quantity });
+      }
+      if (!user.permissions.includes('sales.negative_inventory')) for (const consumption of inventoryConsumption.values()) {
+        if (consumption.stock < consumption.quantity) throw new BadRequestException(`Existencia insuficiente para ${consumption.name}. Disponible: ${consumption.stock.toFixed(2)} ${consumption.inventoryUnit}.`);
+      }
       const subtotal = money(prepared.reduce((sum, line) => sum + line.base, 0));
       const itemDiscountTotal = money(prepared.reduce((sum, line) => sum + line.itemDiscount, 0));
       const invoiceDiscountPercent = dto.discountPercent ?? 0;
       const invoiceDiscount = money((subtotal - itemDiscountTotal) * invoiceDiscountPercent / 100);
       const taxTotal = money(prepared.reduce((sum, line) => { const taxable = line.netBeforeInvoiceDiscount * (1 - invoiceDiscountPercent / 100); const rate = Number(line.product.taxRate) || Number(business.ivaRate); return sum + (business.taxesEnabled && !line.product.taxExempt ? taxable * rate / 100 : 0); }, 0));
       const discountTotal = money(itemDiscountTotal + invoiceDiscount);
-      const total = money(subtotal - discountTotal + taxTotal);
+      const total = money(subtotal - discountTotal + taxTotal + Number(restaurantOrder?.deliveryFee ?? 0));
 
       const paymentMethods = await tx.paymentMethod.findMany({ where: { id: { in: dto.payments.map((payment) => payment.paymentMethodId) }, businessId: user.businessId, active: true } });
       if (paymentMethods.length !== new Set(dto.payments.map((payment) => payment.paymentMethodId)).size) throw new BadRequestException('Uno o más métodos de pago no son válidos.');
@@ -202,9 +239,18 @@ export class SalesService {
         if (payment.posTerminalId && (!terminalMap.has(payment.posTerminalId) || terminalMap.get(payment.posTerminalId)?.bankId !== payment.bankId)) throw new BadRequestException('La terminal POS no corresponde al banco y sucursal seleccionados.');
       }
       const paid = money(dto.payments.reduce((sum, payment) => sum + payment.amount, 0));
-      if (paid < total) throw new BadRequestException(`El pago es insuficiente. Pendiente: ${invoiceCurrency} ${(total - paid).toFixed(2)}.`);
+      const tipAmount = money(dto.tipAmount ?? 0);
+      const payableTotal = money(total + tipAmount);
+      if (tipAmount > 0 && !dto.tipPaymentMethodId) throw new BadRequestException('Seleccione el método de pago de la propina.');
+      if (dto.tipPaymentMethodId && !methodMap.has(dto.tipPaymentMethodId)) throw new BadRequestException('El método de la propina debe formar parte de los pagos recibidos.');
+      const tipWaiterId = dto.tipWaiterId ?? restaurantOrder?.assignedWaiterId ?? (tipAmount > 0 ? user.id : undefined);
+      if (tipAmount > 0) {
+        const waiter = await tx.user.findFirst({ where: { id: tipWaiterId, businessId: user.businessId, status: 'ACTIVE', branches: { some: { branchId } } }, select: { id: true } });
+        if (!waiter) throw new BadRequestException('El mesero de la propina no está activo en esta sucursal.');
+      }
+      if (paid < payableTotal) throw new BadRequestException(`El pago es insuficiente. Pendiente: ${invoiceCurrency} ${(payableTotal - paid).toFixed(2)}.`);
       const cashPaid = cashPaymentTotal(dto.payments.map((payment) => ({ amount: payment.amount, kind: methodMap.get(payment.paymentMethodId)!.kind })));
-      const changeAmount = money(paid - total);
+      const changeAmount = money(paid - payableTotal);
       if (changeAmount > cashPaid) throw new BadRequestException('El cambio sólo puede originarse de pagos en efectivo.');
 
       const sequence = await tx.invoiceSequence.upsert({ where: { branchId_series: { branchId, series: 'A' } }, create: { branchId, series: 'A', next: 1 }, update: {} });
@@ -212,30 +258,48 @@ export class SalesService {
       const number = `A-${String(sequence.next).padStart(8, '0')}`;
       const cashSession = await tx.cashSession.findFirst({ where: { status: 'OPEN', cashRegister: { branchId } }, orderBy: { openedAt: 'desc' } });
       if (cashPaid > 0 && !cashSession) throw new BadRequestException('Debe abrir una caja antes de recibir pagos en efectivo.');
-      const invoice = await tx.invoice.create({ data: { branchId, cashSessionId: cashSession?.id, customerId: dto.customerId, createdById: user.id, number, idempotencyKey: dto.idempotencyKey, currency: invoiceCurrency, exchangeRate: business.exchangeRate, status: 'PAID', subtotal, discountTotal, taxTotal, total, changeAmount, paidAt: new Date() } });
+      const invoice = await tx.invoice.create({ data: { branchId, cashSessionId: cashSession?.id, customerId: dto.customerId, createdById: user.id, restaurantOrderId: restaurantOrder?.id, number, idempotencyKey: dto.idempotencyKey, currency: invoiceCurrency, exchangeRate: business.exchangeRate, status: 'PAID', subtotal, discountTotal, taxTotal, total, tipAmount, tipWaiterId: tipAmount > 0 ? tipWaiterId : null, tipPaymentMethodId: tipAmount > 0 ? dto.tipPaymentMethodId : null, changeAmount, paidAt: new Date() } });
 
       for (const line of prepared) {
         const allocatedInvoiceDiscount = money(line.netBeforeInvoiceDiscount * invoiceDiscountPercent / 100);
         const taxable = line.netBeforeInvoiceDiscount - allocatedInvoiceDiscount;
         const taxRate = business.taxesEnabled && !line.product.taxExempt ? (Number(line.product.taxRate) || Number(business.ivaRate)) : 0;
         const taxAmount = money(taxable * taxRate / 100);
-        const invoiceItem = await tx.invoiceItem.create({ data: { invoiceId: invoice.id, productId: line.product.id, quantity: line.item.quantity, saleUnit: line.product.saleUnit, saleUnitFactor: line.saleUnitFactor, unitPrice: line.unitPrice, unitCost: money(Number(line.product.purchasePrice) * line.saleUnitFactor * conversionFactor), discountPercent: line.discountPercent, discountAmount: line.itemDiscount, taxRate, taxAmount, lineTotal: money(taxable + taxAmount) } });
+        const invoiceItem = await tx.invoiceItem.create({ data: { invoiceId: invoice.id, productId: line.product.id, quantity: line.item.quantity, saleUnit: line.product.saleUnit, saleUnitFactor: line.saleUnitFactor, unitPrice: line.unitPrice, unitCost: money(line.recipeUnitCost * conversionFactor), discountPercent: line.discountPercent, discountAmount: line.itemDiscount, taxRate, taxAmount, lineTotal: money(taxable + taxAmount), modifiers: line.modifiers } });
+        await tx.invoiceItemConsumption.createMany({ data: line.consumptions.map((consumption) => ({ invoiceItemId: invoiceItem.id, productId: consumption.productId, quantity: consumption.quantity, unitCost: consumption.unitCost })) });
         if (line.itemDiscount > 0) await tx.invoiceDiscount.create({ data: { invoiceId: invoice.id, invoiceItemId: invoiceItem.id, scope: 'ITEM', percent: line.discountPercent, amount: line.itemDiscount, reason: line.item.discountReason!.trim(), appliedById: user.id } });
-        const resulting = line.stock - line.stockQuantity;
-        await tx.branchInventory.upsert({ where: { branchId_productId: { branchId, productId: line.product.id } }, create: { branchId, productId: line.product.id, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } });
-        await tx.inventoryMovement.create({ data: { branchId, productId: line.product.id, type: 'SALE', quantity: line.stockQuantity, previousQuantity: line.stock, resultingQuantity: resulting, referenceType: 'Invoice', referenceId: invoice.id, reason: `Venta ${number}`, createdById: user.id } });
+      }
+      for (const [productId, consumption] of inventoryConsumption) {
+        const resulting = consumption.stock - consumption.quantity;
+        await tx.branchInventory.upsert({ where: { branchId_productId: { branchId, productId } }, create: { branchId, productId, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } });
+        await tx.inventoryMovement.create({ data: { branchId, productId, type: 'SALE', quantity: consumption.quantity, previousQuantity: consumption.stock, resultingQuantity: resulting, referenceType: 'Invoice', referenceId: invoice.id, reason: `Venta ${number}`, createdById: user.id } });
       }
       if (invoiceDiscount > 0) await tx.invoiceDiscount.create({ data: { invoiceId: invoice.id, scope: 'INVOICE', percent: invoiceDiscountPercent, amount: invoiceDiscount, reason: dto.discountReason!.trim(), appliedById: user.id } });
       for (const payment of dto.payments) await tx.invoicePayment.create({ data: { invoiceId: invoice.id, paymentMethodId: payment.paymentMethodId, bankId: payment.bankId, posTerminalId: payment.posTerminalId, amount: payment.amount, cardType: payment.cardType, reference: payment.reference?.trim() || null, notes: payment.notes?.trim() || null, receivedById: user.id } });
       if (cashSession && cashPaid > 0) await tx.cashMovement.create({ data: { cashSessionId: cashSession.id, type: 'SALE_CASH', amount: toBaseCurrency(cashPaid - changeAmount, invoiceCurrency, business.defaultCurrency, exchangeRate), referenceType: 'Invoice', referenceId: invoice.id, reason: `Venta ${number} (${invoiceCurrency})`, createdById: user.id } });
+      if (restaurantOrder) {
+        const charged = new Map(dto.items.map((item) => [item.lineId ?? item.productId, item.quantity]));
+        const remainingItems = (orderData?.items ?? []).map((item) => ({ ...item, quantity: Number(item.quantity) - (charged.get(item.lineId ?? item.productId) ?? 0) })).filter((item) => item.quantity > 0);
+        const settled = restaurantOrder.settledData as { quantities?: Record<string, number> };
+        const quantities = { ...(settled.quantities ?? {}) };
+        for (const item of dto.items) { const key = item.lineId ?? item.productId; quantities[key] = Number(quantities[key] ?? 0) + item.quantity; }
+        if (remainingItems.length === 0) {
+          await tx.restaurantOrder.update({ where: { id: restaurantOrder.id }, data: { status: 'PAID', invoiceId: invoice.id, settledData: { quantities }, data: { ...(orderData ?? {}), items: [] } as Prisma.InputJsonValue, closedAt: new Date() } });
+          if (restaurantOrder.tableId) await tx.restaurantTable.update({ where: { id: restaurantOrder.tableId }, data: { status: 'AVAILABLE' } });
+        } else {
+          await tx.restaurantOrder.update({ where: { id: restaurantOrder.id }, data: { settledData: { quantities }, data: { ...(orderData ?? {}), items: remainingItems } as Prisma.InputJsonValue } });
+        }
+      }
       await tx.auditLog.create({ data: { businessId: user.businessId, userId: user.id, action: 'INVOICE_PAID', entityType: 'Invoice', entityId: invoice.id, after: JSON.parse(JSON.stringify({ invoice, items: dto.items, payments: dto.payments })) as Prisma.InputJsonValue } });
-      return tx.invoice.findUnique({ where: { id: invoice.id }, include: { items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true } });
+      const result = await tx.invoice.findUnique({ where: { id: invoice.id }, include: { tipWaiter: { select: { firstName: true, lastName: true } }, items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true } });
+      const orderRemaining = Boolean(restaurantOrder && (orderData?.items ?? []).some((item) => Number(item.quantity) - (dto.items.find((charged) => (charged.lineId ?? charged.productId) === (item.lineId ?? item.productId))?.quantity ?? 0) > 0));
+      return result ? { ...result, orderRemaining } : result;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch(async (error: unknown) => { if ((error as { code?: string }).code === 'P2002' && dto.idempotencyKey) { const existing = await this.prisma.invoice.findUnique({ where: { branchId_idempotencyKey: { branchId, idempotencyKey: dto.idempotencyKey } }, include: { items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } }, discounts: true } }); if (existing) return existing; } throw error; });
   }
 
   async createReturn(user: AuthenticatedUser, invoiceId: string, dto: CreateReturnDto) {
     return this.prisma.$transaction(async (tx) => {
-      const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: { select: { business: { select: { defaultCurrency: true, exchangeRate: true } } } }, items: true, returns: { where: { status: 'COMPLETED' }, include: { items: true } }, payments: { include: { paymentMethod: true } } } });
+      const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: { select: { business: { select: { defaultCurrency: true, exchangeRate: true } } } }, items: { include: { consumptions: true } }, returns: { where: { status: 'COMPLETED' }, include: { items: true } }, payments: { include: { paymentMethod: true } } } });
       if (!invoice) throw new NotFoundException('Factura no encontrada.');
       if (!['PAID', 'PARTIALLY_RETURNED'].includes(invoice.status)) throw new BadRequestException('La factura no admite devoluciones en su estado actual.');
       const itemMap = new Map(invoice.items.map((item) => [item.id, item]));
@@ -259,12 +323,15 @@ export class SalesService {
       for (const requested of dto.items) {
         const sold = itemMap.get(requested.invoiceItemId)!;
         await tx.returnItem.create({ data: { returnId: returnDoc.id, invoiceItemId: sold.id, productId: sold.productId, quantity: requested.quantity } });
-        const inventory = await tx.branchInventory.findUnique({ where: { branchId_productId: { branchId: invoice.branchId, productId: sold.productId } } });
-        const previous = Number(inventory?.quantity ?? 0);
-        const returnedStockQuantity = requested.quantity * Number(sold.saleUnitFactor);
-        const resulting = previous + returnedStockQuantity;
-        await tx.branchInventory.upsert({ where: { branchId_productId: { branchId: invoice.branchId, productId: sold.productId } }, create: { branchId: invoice.branchId, productId: sold.productId, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } });
-        await tx.inventoryMovement.create({ data: { branchId: invoice.branchId, productId: sold.productId, type: 'RETURN', quantity: returnedStockQuantity, previousQuantity: previous, resultingQuantity: resulting, referenceType: 'Return', referenceId: returnDoc.id, reason: dto.reason.trim(), createdById: user.id } });
+        const consumptions = sold.consumptions.length ? sold.consumptions : [{ productId: sold.productId, quantity: Number(sold.quantity) * Number(sold.saleUnitFactor) }];
+        for (const consumption of consumptions) {
+          const inventory = await tx.branchInventory.findUnique({ where: { branchId_productId: { branchId: invoice.branchId, productId: consumption.productId } } });
+          const previous = Number(inventory?.quantity ?? 0);
+          const returnedStockQuantity = Number(consumption.quantity) * requested.quantity / Number(sold.quantity);
+          const resulting = previous + returnedStockQuantity;
+          await tx.branchInventory.upsert({ where: { branchId_productId: { branchId: invoice.branchId, productId: consumption.productId } }, create: { branchId: invoice.branchId, productId: consumption.productId, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } });
+          await tx.inventoryMovement.create({ data: { branchId: invoice.branchId, productId: consumption.productId, type: 'RETURN', quantity: returnedStockQuantity, previousQuantity: previous, resultingQuantity: resulting, referenceType: 'Return', referenceId: returnDoc.id, reason: dto.reason.trim(), createdById: user.id } });
+        }
       }
       for (const refund of dto.refunds) await tx.returnRefund.create({ data: { returnId: returnDoc.id, paymentMethodId: refund.paymentMethodId, amount: refund.amount, bankId: refund.bankId, posTerminalId: refund.posTerminalId, reference: refund.reference?.trim() || null } });
       const cashRefund = cashPaymentTotal(dto.refunds.map((refund) => ({ amount: refund.amount, kind: methodMap.get(refund.paymentMethodId)!.kind })));
@@ -281,10 +348,20 @@ export class SalesService {
 
   async void(user: AuthenticatedUser, invoiceId: string, dto: VoidSaleDto) {
     return this.prisma.$transaction(async (tx) => {
-      const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: { select: { business: { select: { defaultCurrency: true, exchangeRate: true } } } }, items: true, payments: { include: { paymentMethod: true } } } });
+      const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: { select: { business: { select: { defaultCurrency: true, exchangeRate: true } } } }, items: { include: { consumptions: true } }, payments: { include: { paymentMethod: true } } } });
       if (!invoice) throw new NotFoundException('Factura no encontrada.');
       if (invoice.status !== 'PAID') throw new BadRequestException('Sólo se pueden anular facturas pagadas.');
-      for (const item of invoice.items) { const inventory = await tx.branchInventory.findUnique({ where: { branchId_productId: { branchId: invoice.branchId, productId: item.productId } } }); const previous = Number(inventory?.quantity ?? 0); const restoredQuantity = Number(item.quantity) * Number(item.saleUnitFactor); const resulting = previous + restoredQuantity; await tx.branchInventory.upsert({ where: { branchId_productId: { branchId: invoice.branchId, productId: item.productId } }, create: { branchId: invoice.branchId, productId: item.productId, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } }); await tx.inventoryMovement.create({ data: { branchId: invoice.branchId, productId: item.productId, type: 'SALE_VOID', quantity: restoredQuantity, previousQuantity: previous, resultingQuantity: resulting, referenceType: 'Invoice', referenceId: invoice.id, reason: dto.reason.trim(), createdById: user.id } }); }
+      for (const item of invoice.items) {
+        const consumptions = item.consumptions.length ? item.consumptions : [{ productId: item.productId, quantity: Number(item.quantity) * Number(item.saleUnitFactor) }];
+        for (const consumption of consumptions) {
+          const inventory = await tx.branchInventory.findUnique({ where: { branchId_productId: { branchId: invoice.branchId, productId: consumption.productId } } });
+          const previous = Number(inventory?.quantity ?? 0);
+          const restoredQuantity = Number(consumption.quantity);
+          const resulting = previous + restoredQuantity;
+          await tx.branchInventory.upsert({ where: { branchId_productId: { branchId: invoice.branchId, productId: consumption.productId } }, create: { branchId: invoice.branchId, productId: consumption.productId, quantity: resulting, minimumQuantity: 0 }, update: { quantity: resulting } });
+          await tx.inventoryMovement.create({ data: { branchId: invoice.branchId, productId: consumption.productId, type: 'SALE_VOID', quantity: restoredQuantity, previousQuantity: previous, resultingQuantity: resulting, referenceType: 'Invoice', referenceId: invoice.id, reason: dto.reason.trim(), createdById: user.id } });
+        }
+      }
       const updated = await tx.invoice.update({ where: { id: invoice.id }, data: { status: 'VOIDED', voidReason: dto.reason.trim(), voidedAt: new Date() } });
       const cashReceived = money(cashPaymentTotal(invoice.payments.map((payment) => ({ amount: Number(payment.amount), kind: payment.paymentMethod.kind }))) - Number(invoice.changeAmount));
       if (invoice.cashSessionId && cashReceived > 0) await tx.cashMovement.create({ data: { cashSessionId: invoice.cashSessionId, type: 'RETURN_CASH', amount: toBaseCurrency(cashReceived, invoice.currency, invoice.branch.business.defaultCurrency, Number(invoice.exchangeRate) || Number(invoice.branch.business.exchangeRate)), referenceType: 'Invoice', referenceId: invoice.id, reason: dto.reason.trim(), createdById: user.id } });
@@ -293,6 +370,6 @@ export class SalesService {
     });
   }
 
-  async reprint(user: AuthenticatedUser, invoiceId: string) { const invoice = await this.prisma.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: true, createdBy: { select: { firstName: true, lastName: true } }, customer: true, items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } } } }); if (!invoice) throw new NotFoundException('Factura no encontrada.'); await this.prisma.auditLog.create({ data: { businessId: user.businessId, userId: user.id, action: 'INVOICE_REPRINTED', entityType: 'Invoice', entityId: invoice.id } }); return invoice; }
+  async reprint(user: AuthenticatedUser, invoiceId: string) { const invoice = await this.prisma.invoice.findFirst({ where: { id: invoiceId, branch: { businessId: user.businessId } }, include: { branch: true, createdBy: { select: { firstName: true, lastName: true } }, tipWaiter: { select: { firstName: true, lastName: true } }, customer: true, items: { include: { product: true } }, payments: { include: { paymentMethod: true, bank: true, posTerminal: true } } } }); if (!invoice) throw new NotFoundException('Factura no encontrada.'); await this.prisma.auditLog.create({ data: { businessId: user.businessId, userId: user.id, action: 'INVOICE_REPRINTED', entityType: 'Invoice', entityId: invoice.id } }); return invoice; }
   private authorizedBranch(user: AuthenticatedUser, branchId?: string) { const selected = branchId ?? user.branches[0]?.id; if (!selected || !user.branches.some((branch) => branch.id === selected)) throw new ForbiddenException('La sucursal no está autorizada.'); return selected; }
 }

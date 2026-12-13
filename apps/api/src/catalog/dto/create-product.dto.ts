@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { PreparationStation } from '@prisma/client';
 import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, IsUrl, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class CreateProductDto {
@@ -14,6 +15,8 @@ export class CreateProductDto {
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) initialQuantity!: number;
   @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) minimumQuantity!: number;
   @IsOptional() @IsBoolean() availableForSale?: boolean;
+  @IsOptional() @IsBoolean() requiresPreparation?: boolean;
+  @IsOptional() @IsEnum(PreparationStation) preparationStation?: PreparationStation;
   @IsOptional() @IsString() @MinLength(2) @MaxLength(30) inventoryUnit?: string;
   @IsOptional() @IsString() @MinLength(2) @MaxLength(30) saleUnit?: string;
   @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 6 }) @Min(0.000001) saleUnitFactor?: number;
